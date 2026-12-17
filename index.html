@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Agent Workbench — Live Stream</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    textarea { width: 100%; height: 80px; padding: 0.5rem; font-size: 1rem; }
+    button { margin-top: 0.5rem; padding: 0.5rem 1.2rem; font-size: 1rem; cursor: pointer; }
+    #meta { margin-top: 1rem; font-size: 0.9rem; color: #555; }
+    #output {
+      margin-top: 1rem; padding: 1rem; min-height: 150px;
+      background: #f5f5f5; border-radius: 6px; white-space: pre-wrap; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h2>Agent Workbench</h2>
+
+  <textarea id="prompt" placeholder="Ask DeepSeek something...">Explain Redis Pub/Sub vs Redis Lists in 3 bullet points.</textarea>
+  <br />
+  <button id="sendBtn">Run Task</button>
+  <button id="watchBtn">Watch Existing Task ID</button>
+
+  <div id="meta"></div>
+  <div id="output"></div>
+
+  <script>
+    const BASE_HTTP = "http://localhost:8080";
+    const BASE_WS = "ws://localhost:8080";
+
+    const promptEl = document.getElementById("prompt");
+    const metaEl = document.getElementById("meta");
+    const outputEl = document.getElementById("output");
+    let activeSocket = null;
+
+    function connectWebSocket(taskId) {
+      if (activeSocket) activeSocket.close();
+      outputEl.textContent = "";
+
+      const ws = new WebSocket(`${BASE_WS}/ws/tasks/${taskId}`);
+      activeSocket = ws;
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        if (msg.type === "connected") {
+          metaEl.textContent += ` | WS connected via: ${msg.server}`;
+        } else if (msg.type === "status") {
+          metaEl.textContent += ` | Status: ${msg.status}`;
+        } else if (msg.type === "token") {
+          outputEl.textContent += msg.text;
+        } else if (msg.type === "error") {
+          outputEl.textContent += `\n[ERROR] ${msg.message}`;
+        }
+      };
+
+      ws.onerror = () => {
+        metaEl.textContent += " | WebSocket error";
+      };
+
+      ws.onclose = () => {
+        metaEl.textContent += " | WS closed";
+      };
+    }
+
+    document.getElementById("sendBtn").addEventListener("click", async () => {
+      const prompt = promptEl.value.trim();
+      if (!prompt) return;
+
+      metaEl.textContent = "Submitting task...";
+      const res = await fetch(`${BASE_HTTP}/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+
+      const data = await res.json();
+      metaEl.textContent = `Task ID: ${data.task_id} (HTTP via: ${data.handled_by})`;
+      connectWebSocket(data.task_id);
+    });
+
+    document.getElementById("watchBtn").addEventListener("click", () => {
+      const taskId = window.prompt("Paste an existing Task ID to watch:");
+      if (!taskId) return;
+      metaEl.textContent = `Watching Task ID: ${taskId}`;
+      connectWebSocket(taskId.trim());
+    });
+  </script>
+</body>
+</html>
